@@ -19,11 +19,39 @@ namespace FlaUI.Core.Input
         /// </summary>
         public static TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(50);
 
-        static Touch()
+        /// <summary>
+        /// The maximum number of contacts used when the touch injection is initialized by the first touch input.
+        /// </summary>
+        public const uint DefaultMaxContacts = 256;
+
+        private static readonly object InitializationLock = new object();
+        private static bool _isInitialized;
+
+        /// <summary>
+        /// Initializes the touch injection with the given maximum number of contacts and feedback mode.
+        /// Call it before the first touch input to change the defaults; otherwise the first touch input
+        /// initializes it with <see cref="DefaultMaxContacts"/> contacts and the default feedback.
+        /// </summary>
+        /// <remarks>
+        /// Each initialization creates a new virtual touch device, and Windows gives each device a range of
+        /// pointer ids as large as its maximum number of contacts. The ranges are not reused until the machine
+        /// restarts, so a test machine that creates many devices with 256 contacts reaches ids beyond 16 bits,
+        /// where some input stacks, such as the WPF pointer stack, drop the touch input.
+        /// Asking only for the contacts that are used keeps the ids low.
+        /// </remarks>
+        /// <param name="maxContacts">The maximum number of simultaneous contacts, from 1 to 256.</param>
+        /// <param name="feedbackMode">The visual feedback shown for the injected input.</param>
+        /// <exception cref="InvalidOperationException">The touch injection is already initialized.</exception>
+        public static void Initialize(uint maxContacts = DefaultMaxContacts, InjectedInputVisualizationMode feedbackMode = InjectedInputVisualizationMode.DEFAULT)
         {
-            if (!User32.InitializeTouchInjection())
+            lock (InitializationLock)
             {
-                throw new Win32Exception();
+                if (_isInitialized)
+                {
+                    throw new InvalidOperationException("The touch injection is already initialized.");
+                }
+
+                InitializeTouchInjection(maxContacts, feedbackMode);
             }
         }
 
@@ -223,10 +251,28 @@ namespace FlaUI.Core.Input
                 throw new ArgumentNullException(nameof(contacts));
             }
 
+            lock (InitializationLock)
+            {
+                if (!_isInitialized)
+                {
+                    InitializeTouchInjection(DefaultMaxContacts, InjectedInputVisualizationMode.DEFAULT);
+                }
+            }
+
             if (!User32.InjectTouchInput(contacts.Length, contacts))
             {
                 throw new Win32Exception();
             }
+        }
+
+        private static void InitializeTouchInjection(uint maxContacts, InjectedInputVisualizationMode feedbackMode)
+        {
+            if (!User32.InitializeTouchInjection(maxContacts, feedbackMode))
+            {
+                throw new Win32Exception();
+            }
+
+            _isInitialized = true;
         }
     }
 }
